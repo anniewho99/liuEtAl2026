@@ -354,7 +354,7 @@
   let duplicateBlocked = false;
   async function pidGate(mode){
     try {
-      const ctl = new AbortController(); const to = setTimeout(function(){ ctl.abort(); }, 6000);
+      const ctl = new AbortController(); const to = setTimeout(function(){ ctl.abort(); }, 8000);
       const r = await fetch(PID_GATE_URL, { method: "POST", headers: { "Content-Type": "text/plain" }, signal: ctl.signal,
         body: JSON.stringify({ study: studyId, pid: PID, uid: firebaseUserId, mode: mode }) });
       clearTimeout(to);
@@ -362,21 +362,92 @@
       return await r.json();
     } catch (e) { return { error: String((e && e.message) || e) }; }
   }
-  function showAlreadyParticipated(){
+  // A claim that gets no answer is tried up to 3 times. attempts > 1 matters: an earlier attempt may have reached the server
+  // and been saved even though its answer was lost, in which case the next attempt sees our own claim.
+  async function pidGateRetry(mode){
+    let g = { error: "no attempt" };
+    for (let i = 1; i <= 3; i++) {
+      g = await pidGate(mode); g.attempts = i;
+      if (!g.error) break;
+      if (i < 3) await new Promise(function(r){ setTimeout(r, 700 * i); });
+    }
+    return g;
+  }
+  function showStopScreen(bodyHtml, withRetry){
+    const busy = document.getElementById("gateBusy"); if (busy) busy.remove();
     const o = document.createElement("div");
     o.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;font-family:'Open Sans',Arial,sans-serif;";
-    o.innerHTML = '<div style="background:#fff;border-left:8px solid #5f6b7a;border-radius:12px;padding:32px 44px;max-width:680px;font-size:22px;line-height:1.6;box-shadow:0 10px 40px rgba(0,0,0,.3);">' +
-      '<p style="margin:0 0 24px 0;">You have already participated in this study.<br>Participation is limited to one time only.</p>' +
-      '<p style="margin:0 0 28px 0;">Please <b>return</b> your submission by <b>closing this study</b> and clicking <b>\u2018Stop Without Completing\u2019</b> on Prolific.</p>' +
-      '<div style="text-align:center;"><button id="dupOk" style="background:#3b82f6;color:#fff;border:none;border-radius:8px;padding:12px 40px;font-size:20px;cursor:pointer;">OK</button></div></div>';
+    o.innerHTML = '<div style="background:#fff;border-left:8px solid #5f6b7a;border-radius:12px;padding:32px 44px;max-width:680px;font-size:22px;line-height:1.6;box-shadow:0 10px 40px rgba(0,0,0,.3);">' + bodyHtml +
+      '<div style="text-align:center;"><button id="stopOk" style="background:#3b82f6;color:#fff;border:none;border-radius:8px;padding:12px 40px;font-size:20px;cursor:pointer;">' + (withRetry ? "Try again" : "OK") + '</button></div></div>';
     document.body.appendChild(o);
-    document.getElementById("dupOk").onclick = function(){ try { window.close(); } catch (e) {} };
+    document.getElementById("stopOk").onclick = function(){ if (withRetry) { location.reload(); } else { try { window.close(); } catch (e) {} } };
   }
+  function showAlreadyParticipated(){
+    showStopScreen('<p style="margin:0 0 24px 0;">You have already participated in this study.<br>Participation is limited to one time only.</p>' +
+      '<p style="margin:0 0 28px 0;">Please <b>return</b> your submission by <b>closing this study</b> and clicking <b>‘Stop Without Completing’</b> on Prolific.</p>', false);
+  }
+  function showGateUnreachable(){
+    showStopScreen('<p style="margin:0 0 24px 0;">We could not connect to the study server to confirm your Prolific ID.</p>' +
+      '<p style="margin:0 0 28px 0;">Please check your internet connection and turn off any ad or privacy blocker for this page, then press <b>Try again</b>.</p>', true);
+  }
+  function showWrongDevice(){
+    showStopScreen('<p style="margin:0 0 24px 0;">This study has to be completed on a <b>laptop or desktop computer</b>.<br>It does not work on phones or tablets.</p>' +
+      '<p style="margin:0 0 28px 0;">Please open the study link again on a laptop or desktop computer. If you cannot, please <b>return</b> your submission by clicking <b>‘Stop Without Completing’</b> on Prolific.</p>', false);
+  }
+
+  /* ---------- DEVICE: laptops and desktops only (Prolific cannot enforce this, so the page does) ----------
+     Checked before the Prolific ID is claimed, so someone sent away can still open the link on a laptop. A phone, a tablet
+     (including an iPad that presents itself as a Mac) and a phone in "desktop site" mode are all turned away. The numbers are
+     saved with every record (deviceInfo), and each turned-away attempt is logged under studyInfo/deviceBlocked.
+     Test links skip the block; add &device=check to a test link to try it. */
+  function readDeviceInfo(){
+    const ua = navigator.userAgent || "";
+    const uad = navigator.userAgentData || null;
+    const touch = navigator.maxTouchPoints || 0;
+    const mm = function(q){ try { return window.matchMedia(q).matches; } catch (e) { return null; } };
+    const info = {
+      user_agent: ua,
+      platform: (uad && uad.platform) || navigator.platform || "",
+      ua_data_mobile: uad ? !!uad.mobile : null,
+      max_touch_points: touch,
+      pointer_coarse: mm("(pointer: coarse)"), hover_none: mm("(hover: none)"),
+      screen_w: screen.width, screen_h: screen.height, inner_w: window.innerWidth, inner_h: window.innerHeight,
+      pixel_ratio: window.devicePixelRatio || 1,
+      fullscreen_supported: !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)
+    };
+    const why = [];
+    if (info.ua_data_mobile === true) why.push("ua_data_mobile");
+    if (/Android|iPhone|iPad|iPod|Mobile|Tablet|Silk|Kindle|BlackBerry|Opera Mini|IEMobile/i.test(ua)) why.push("ua_mobile");
+    if (/Macintosh/.test(ua) && touch > 1) why.push("ipad_as_mac");                 // iPadOS asks for the desktop site by default
+    if (Math.min(screen.width, screen.height) < 500) why.push("small_screen");     // a phone in "desktop site" mode still has a phone-sized screen
+    info.mobile_like = why.length > 0; info.mobile_reasons = why.join(",");
+    return info;
+  }
+  const DEVICE = readDeviceInfo();
+  if (DEVICE.mobile_like && (!isTestRun || urlParams.get("device") === "check")) {
+    try { writeRealtimeDatabase(studyId + "/studyInfo/deviceBlocked/" + firebaseUserId, Object.assign({ pid: PID || null, at: new Date().toISOString() }, DEVICE)); } catch (e) {}
+    showWrongDevice();
+    await new Promise(function(){});
+  }
+
+  /* ---------- PROLIFIC ID: claimed as soon as the link opens, before the consent form ----------
+     Anyone who opens the link with an ID that is already claimed is stopped, whether or not they finished or even consented
+     (a reload of the link counts as a second visit). If the server cannot be reached after 3 tries, the page also stops:
+     we would rather lose a participant than let someone do the study twice. Nothing is saved when it stops, so pressing
+     "Try again" works. To let a person retry on purpose, delete <study>/participantIndex/<PID>. */
   let pidCheckStatus = PID_GATE_ON ? "pending" : (PID ? "skipped_test_run" : "no_pid");
   if (PID_GATE_ON) {
-    const g = await pidGate("check");           // read only: nothing is written until the participant consents
-    if (g.exists) { duplicateBlocked = true; showAlreadyParticipated(); await new Promise(function(){}); }   // stop here: no randomization, no record
-    pidCheckStatus = g.error ? ("unavailable: " + g.error) : "passed";   // if the function is unreachable the study still runs, and this is logged
+    const busyTimer = setTimeout(function(){
+      const d = document.createElement("div"); d.id = "gateBusy";
+      d.style.cssText = "position:fixed;inset:0;z-index:2147483646;background:#fff;display:flex;align-items:center;justify-content:center;font:22px 'Open Sans',Arial,sans-serif;color:#444;";
+      d.textContent = "Connecting…"; document.body.appendChild(d);
+    }, 1500);
+    const g = await pidGateRetry("claim");      // atomic: the first caller gets the ID, anyone after is told it exists
+    clearTimeout(busyTimer);
+    if (g.error) { showGateUnreachable(); await new Promise(function(){}); }                       // fail closed
+    if (g.exists && !(g.mine && g.attempts > 1)) { duplicateBlocked = true; showAlreadyParticipated(); await new Promise(function(){}); }   // no randomization, no record
+    const busy = document.getElementById("gateBusy"); if (busy) busy.remove();
+    pidCheckStatus = g.claimed ? "claimed" : "claimed_after_retry";
   }
 
   const assignedCondition = forced
@@ -392,8 +463,8 @@
   }
   const CONDITION_LABEL = COND_NAMES[assignedCondition];   // block start/end is stored separately as blockPosition
   // Bump this string whenever the participant-facing procedure changes, so each record says which version it saw.
-  // Records written before this tag existed have no experimentVersion (the parser labels them "v1_condition_specific_instructions"). v2 = shared AI instructions; v3 = v2 + post-test easy/medium/hard + "Cannot answer" button; v4 = v3 + new AI-use options + unified fonts/compact chat layout (the redundant `skipped` field was dropped; use `gave_up`); post-study surveys no longer show the side panel and the AI-use question has the new six options.
-  const EXPERIMENT_VERSION = "v4_posttest_emh_cannot_answer_survey_options_layout_consent20min_fsfix_2026-11-25";
+  // Records written before this tag existed have no experimentVersion (the parser labels them "v1_condition_specific_instructions"). v2 = shared AI instructions; v3 = v2 + post-test easy/medium/hard + "Cannot answer" button; v4 = v3 + new AI-use options + unified fonts/compact chat layout (the redundant `skipped` field was dropped; use `gave_up`); post-study surveys no longer show the side panel and the AI-use question has the new six options; v4 (12/04) = Prolific ID claimed when the link opens (before consent, fails closed after 3 tries), phones/tablets turned away, deviceInfo saved.
+  const EXPERIMENT_VERSION = "v4_posttest_emh_cannot_answer_survey_options_layout_consent20min_fsfix_gateload_device_2026-12-04";
   // The record lives under the Prolific ID (easy to find a person). Test links without PROLIFIC_PID use the Firebase user id.
   // If the database rules refuse the Prolific-ID path, fall back to the Firebase user id (keyType records which one was used).
   let participantKey = PID || firebaseUserId;
@@ -411,6 +482,7 @@
   writeRealtimeDatabase(basePath + "/keyType", keyType);
   writeRealtimeDatabase(basePath + "/firebaseUid", firebaseUserId);
   writeRealtimeDatabase(basePath + "/pidCheck", pidCheckStatus);
+  writeRealtimeDatabase(basePath + "/deviceInfo", DEVICE);
   writeRealtimeDatabase(basePath + "/assignedCondition", CONDITION_LABEL);
   if (blockPosition) { writeRealtimeDatabase(basePath + "/blockPosition", blockPosition); }
   if (forced) { writeRealtimeDatabase(basePath + "/forcedCondition", true); }
@@ -700,12 +772,6 @@
         } else {
           writeRealtimeDatabase(basePath + "/consent", "agreed");
           studyUnderway = true;         // from here on, refreshing or closing the page asks for confirmation
-          if (PID_GATE_ON) {            // claim the Prolific ID (a second tab opened before this one consented is stopped here)
-            pidGate("claim").then(function(g){
-              if (g && g.exists && !g.mine) { duplicateBlocked = true; stopFullscreen(); showAlreadyParticipated(); jsPsych.endExperiment(""); }
-              else if (g && g.error) { writeRealtimeDatabase(basePath + "/pidClaim", "unavailable: " + g.error); }
-            });
-          }
           startFullscreen("consent");   // the consent click is the user gesture browsers require
         }
       }
