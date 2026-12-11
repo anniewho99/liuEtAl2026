@@ -399,6 +399,10 @@
     showStopScreen('<p style="margin:0 0 24px 0;">We could not connect to the study server to confirm your Prolific ID.</p>' +
       '<p style="margin:0 0 28px 0;">Please check your internet connection and turn off any ad or privacy blocker for this page, then press <b>Try again</b>.</p>', true);
   }
+  function showNoProlificId(){
+    showStopScreen('<p style="margin:0 0 24px 0;">This study has to be opened from <b>Prolific</b>.</p>' +
+      '<p style="margin:0 0 28px 0;">Please go back to Prolific and open the study from the link there. Your Prolific ID could not be found in this page address.</p>', false);
+  }
   function showWrongDevice(){
     showStopScreen('<p style="margin:0 0 24px 0;">This study has to be completed on a <b>laptop or desktop computer</b>.<br>It does not work on phones or tablets.</p>' +
       '<p style="margin:0 0 28px 0;">Please open the study link again on a laptop or desktop computer. If you cannot, please <b>return</b> your submission by clicking <b>‘Stop Without Completing’</b> on Prolific.</p>', false);
@@ -439,6 +443,13 @@
     await new Promise(function(){});
   }
 
+  /* ---------- NO PROLIFIC ID: a real link always has PROLIFIC_PID, so a page opened without one is stopped ----------
+     (Otherwise anyone opening the plain page address would skip the one-attempt check.) Test links (?condition=..., ?notProlific=1) are exempt. */
+  if (!PID && !isTestRun) {
+    showNoProlificId();
+    await new Promise(function(){});
+  }
+
   /* ---------- PROLIFIC ID: claimed as soon as the link opens, before the consent form ----------
      Anyone who opens the link with an ID that is already claimed is stopped, whether or not they finished or even consented
      (a reload of the link counts as a second visit). If the server cannot be reached after 3 tries, the page also stops:
@@ -467,7 +478,7 @@
   const AI_SCHEDULE = AI_SCHEDULES[assignedCondition];
   // Bump this string whenever the participant-facing procedure changes, so each record says which version it saw.
   // Records written before this tag existed have no experimentVersion (the parser labels them "v1_condition_specific_instructions"). v2 = shared AI instructions; v3 = v2 + post-test easy/medium/hard + "Cannot answer" button; v4 = v3 + new AI-use options + unified fonts/compact chat layout (the redundant `skipped` field was dropped; use `gave_up`); post-study surveys no longer show the side panel and the AI-use question has the new six options; v5 (12/11) = full-screen check made zoom-proof (display-mode media query + zoom-corrected size check), exit/re-enter tried once per episode instead of on every click, window/screen sizes logged with full-screen events; 15 medium problems, 5 conditions (AI_never, AI_continuous, AI_interleaved, AI_early, AI_late), no separate pre-test or post-test set, all 15 problems in a random order per participant (first3 = 1-3, middle9 = 4-12, last3 = 13-15 with AI off), pen-and-paper sentence removed; v4 (12/04) = Prolific ID claimed when the link opens (before consent, fails closed after 3 tries), phones/tablets turned away, deviceInfo saved.
-  const EXPERIMENT_VERSION = "v5_15medium_5conditions_allrandom_nopaper_fsfix2_2026-12-11";
+  const EXPERIMENT_VERSION = "v5_15medium_5conditions_allrandom_nopaper_fsfix2_noprolificstop_2026-12-11";
   // The record lives under the Prolific ID (easy to find a person). Test links without PROLIFIC_PID use the Firebase user id.
   // If the database rules refuse the Prolific-ID path, fall back to the Firebase user id (keyType records which one was used).
   let participantKey = PID || firebaseUserId;
