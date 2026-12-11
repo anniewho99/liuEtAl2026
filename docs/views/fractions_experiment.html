@@ -324,24 +324,33 @@
   const urlParams = new URLSearchParams(window.location.search);
   // Firebase branch for this version of the study. Change it again whenever you want a clean, separate branch
   // (it also gets its own condition counters). "notProlific=1" test links keep writing to "tests".
-  let studyId = "aiAssistFractionsV4";
+  let studyId = "aiAssistFractionsV5";
   if (urlParams.get("notProlific")) { studyId = "tests"; }
-  const maxCompletionTimeMinutes = 30;           // slot is released if a participant does not finish in this time
-  const CONDITION_NAME = "AI_CONTROL_INTERLEAVED_BLOCK";
-  const BLOCKPOS_NAME = "AI_BLOCK_POSITION";     // second randomization: block participants get AI first or last
+  const maxCompletionTimeMinutes = 25;           // slot is released if a participant does not finish in this time
+  const CONDITION_NAME = "AI_NEVER_CONT_INTERLEAVED_EARLY_LATE";
 
-  // Conditions: 0 = AI on all 21 training problems, 1 = AI off on all 21,
-  //             2 = interleaved: AI on/off in alternating triplets (on, off, on, off, on, off, on),
-  //             3 = block: AI on for 12 problems in a row, at the START or the END of training (randomized), AI off for the other 9
-  const COND_NAMES = ["AI", "control", "AI_interleaved", "AI_block"];
-  const N_TRIPLETS = 7;            // training = 7 triplets of (easy, medium, hard) = 21 problems
-  const BLOCK_AI_TRIPLETS = 4;     // 4 triplets x 3 = 12 AI problems in the block condition
-  // On every AI-off training problem and on the 3 final test problems, the right side of the screen says the AI assistant is not available.
+  // v5 design: 15 medium problems in a random order per participant. Positions 13-15 are always AI off.
+  // AI schedule per condition (1 = AI available, 0 = not), positions 1-15:
+  //   0 AI_never       : 000000000000 000   (12 off, 3 off)
+  //   1 AI_continuous  : 111111111111 000   (12 on, 3 off)
+  //   2 AI_interleaved : 000 101010101 000  (3 off, then on/off alternating starting and ending on: 5 on, 4 off, then 3 off)
+  //   3 AI_early       : 111110000000 000   (5 on, 7 off, 3 off)
+  //   4 AI_late        : 000000011111 000   (7 off, 5 on, 3 off)
+  // first3 = positions 1-3 (AI off in never, interleaved, late), last3 = positions 13-15 (AI off for everyone).
+  const COND_NAMES = ["AI_never", "AI_continuous", "AI_interleaved", "AI_early", "AI_late"];
+  const AI_SCHEDULES = [
+    "000000000000000",
+    "111111111111000",
+    "000101010101000",
+    "111110000000000",
+    "000000011111000"
+  ];
+  // On every AI-off problem, the right side of the screen says the AI assistant is not available.
 
-  // TEST LINK: ?condition=ai | control | interleaved | block_start | block_end   (block = block_start)
+  // TEST LINK: ?condition=never | continuous | interleaved | early | late
   // A forced condition always writes to the "tests" study and skips block randomization, so it never touches real data or counts.
   const forcedName = (urlParams.get("condition") || "").toLowerCase();
-  const FORCE_MAP = { ai: 0, control: 1, interleaved: 2, block: 3, block_start: 3, block_end: 3 };
+  const FORCE_MAP = { never: 0, continuous: 1, interleaved: 2, early: 3, late: 4 };
   const forced = Object.prototype.hasOwnProperty.call(FORCE_MAP, forcedName);
   if (forced) { studyId = "tests"; }
 
@@ -452,19 +461,13 @@
 
   const assignedCondition = forced
     ? FORCE_MAP[forcedName]
-    : (await blockRandomization(studyId, CONDITION_NAME, 4, maxCompletionTimeMinutes, 1))[0];
-  // For the block condition: 0 = AI block at the start, 1 = AI block at the end
-  let blockPosition = null;
-  if (assignedCondition === 3) {
-    const _pos = forced
-      ? (forcedName === "block_end" ? 1 : 0)
-      : (await blockRandomization(studyId, BLOCKPOS_NAME, 2, maxCompletionTimeMinutes, 1))[0];
-    blockPosition = (_pos === 1) ? "end" : "start";
-  }
-  const CONDITION_LABEL = COND_NAMES[assignedCondition];   // block start/end is stored separately as blockPosition
+    : (await blockRandomization(studyId, CONDITION_NAME, 5, maxCompletionTimeMinutes, 1))[0];
+  let blockPosition = null;      // not used in v5 (early/late are separate conditions); kept so the record layout stays the same
+  const CONDITION_LABEL = COND_NAMES[assignedCondition];
+  const AI_SCHEDULE = AI_SCHEDULES[assignedCondition];
   // Bump this string whenever the participant-facing procedure changes, so each record says which version it saw.
-  // Records written before this tag existed have no experimentVersion (the parser labels them "v1_condition_specific_instructions"). v2 = shared AI instructions; v3 = v2 + post-test easy/medium/hard + "Cannot answer" button; v4 = v3 + new AI-use options + unified fonts/compact chat layout (the redundant `skipped` field was dropped; use `gave_up`); post-study surveys no longer show the side panel and the AI-use question has the new six options; v4 (12/04) = Prolific ID claimed when the link opens (before consent, fails closed after 3 tries), phones/tablets turned away, deviceInfo saved.
-  const EXPERIMENT_VERSION = "v4_posttest_emh_cannot_answer_survey_options_layout_consent20min_fsfix_gateload_device_2026-12-04";
+  // Records written before this tag existed have no experimentVersion (the parser labels them "v1_condition_specific_instructions"). v2 = shared AI instructions; v3 = v2 + post-test easy/medium/hard + "Cannot answer" button; v4 = v3 + new AI-use options + unified fonts/compact chat layout (the redundant `skipped` field was dropped; use `gave_up`); post-study surveys no longer show the side panel and the AI-use question has the new six options; v5 (12/11) = full-screen check made zoom-proof (display-mode media query + zoom-corrected size check), exit/re-enter tried once per episode instead of on every click, window/screen sizes logged with full-screen events; 15 medium problems, 5 conditions (AI_never, AI_continuous, AI_interleaved, AI_early, AI_late), no separate pre-test or post-test set, all 15 problems in a random order per participant (first3 = 1-3, middle9 = 4-12, last3 = 13-15 with AI off), pen-and-paper sentence removed; v4 (12/04) = Prolific ID claimed when the link opens (before consent, fails closed after 3 tries), phones/tablets turned away, deviceInfo saved.
+  const EXPERIMENT_VERSION = "v5_15medium_5conditions_allrandom_nopaper_fsfix2_2026-12-11";
   // The record lives under the Prolific ID (easy to find a person). Test links without PROLIFIC_PID use the Firebase user id.
   // If the database rules refuse the Prolific-ID path, fall back to the Firebase user id (keyType records which one was used).
   let participantKey = PID || firebaseUserId;
@@ -581,10 +584,20 @@
   function fsElement(){ return document.fullscreenElement || document.webkitFullscreenElement || null; }
   // Second signal that does not depend on the Fullscreen API: in real full screen the page fills the whole screen. Some browsers keep
   // document.fullscreenElement set (and send no event) after the participant has left full screen, so the API alone cannot be trusted.
+  function fsSizes(){                                           // logged with full-screen events so a false alarm can be diagnosed afterwards
+    let dm = null; try { dm = !!(window.matchMedia && window.matchMedia("(display-mode: fullscreen)").matches); } catch (e) {}
+    return { inner_w: window.innerWidth, inner_h: window.innerHeight, outer_w: window.outerWidth, outer_h: window.outerHeight,
+             screen_w: window.screen && screen.width, screen_h: window.screen && screen.height, dpr: window.devicePixelRatio, display_mode_fullscreen: dm };
+  }
   function fsLooksFull(){
+    // 1) the browser's own display-mode media query is true in full screen (API or F11), whatever the zoom level
+    try { if (window.matchMedia && window.matchMedia("(display-mode: fullscreen)").matches) return true; } catch (e) {}
+    // 2) otherwise compare the page size with the screen size. Browser zoom changes innerWidth/innerHeight (CSS pixels) but not screen.width/height,
+    //    so first undo the zoom (estimated as outerWidth / innerWidth) before comparing.
     const sh = window.screen && screen.height, sw = window.screen && screen.width;
-    if (!sh || !sw) return true;                               // cannot tell: do not flag
-    return (window.innerHeight / sh >= 0.93) && (window.innerWidth / sw >= 0.97);
+    if (!sh || !sw || !window.innerWidth || !window.innerHeight) return true;   // cannot tell: do not flag
+    const zoom = (window.outerWidth > 0) ? Math.max(0.5, Math.min(3, window.outerWidth / window.innerWidth)) : 1;
+    return (window.innerHeight * zoom / sh >= 0.93) && (window.innerWidth * zoom / sw >= 0.97);
   }
   var fsSizeBadSince = null;
   const fsBanner = document.createElement("div");
@@ -614,12 +627,15 @@
     }
     FS.pending = false;
     if (info.outcome === "entered") info.keyboard_lock = await lockEscape();
+    info.sizes = fsSizes();
     logFocusEvent("fullscreen_request", info);
   }
+  var fsReenterTried = false;          // the exit-and-enter-again fix is tried once per episode, never in a loop on every click
   function ensureFS(via){
     if (!FS.wanted || FS.finished || FS.pending) return;
     if (!fsElement()) { requestFS(via); return; }
-    if (!fsIn) {                       // the API still says full screen but the screen says otherwise: leave it, then enter again
+    if (!fsIn && !fsReenterTried) {    // the API still says full screen but the screen says otherwise: leave it, then enter again (once)
+      fsReenterTried = true;
       try { Promise.resolve((document.exitFullscreen || document.webkitExitFullscreen).call(document)).catch(function(){}).then(function(){ requestFS(via); }); } catch (e) { requestFS(via); }
     }
   }
@@ -638,15 +654,15 @@
     fsExits[k] = (fsExits[k] || 0) + 1;
     fsOutSince = t0; fsOutPuzzle = k;
     setFsBanner(true);
-    logFocusEvent("fullscreen_exit", { via: kind, ever_entered: fsEverEntered, detected_late_ms: Date.now() - t0 });
+    logFocusEvent("fullscreen_exit", { via: kind, ever_entered: fsEverEntered, detected_late_ms: Date.now() - t0, sizes: fsSizes() });
     fsStatusWrite();
   }
   function fsBackIn(via){              // full screen is active
     if (fsIn) return;
-    fsIn = true; FS.wanted = true; fsEverEntered = true; setFsBanner(false); lockEscape();
+    fsIn = true; FS.wanted = true; fsEverEntered = true; if (via !== "api_only") fsReenterTried = false; setFsBanner(false); lockEscape();
     let outMs = null;
     if (fsOutSince !== null) { outMs = Date.now() - fsOutSince; fsOutMs[fsOutPuzzle] = (fsOutMs[fsOutPuzzle] || 0) + outMs; fsOutSince = null; fsOutPuzzle = null; }
-    logFocusEvent("fullscreen_enter", outMs === null ? { via: via } : { via: via, out_of_fullscreen_ms: outMs });
+    logFocusEvent("fullscreen_enter", outMs === null ? { via: via, sizes: fsSizes() } : { via: via, out_of_fullscreen_ms: outMs, sizes: fsSizes() });
     fsStatusWrite();
   }
   function onFsChange(){
@@ -654,13 +670,21 @@
     else if (FS.wanted && !FS.finished) fsBeginOut("change");
   }
   // Watchdog: also catches a missed event, and a request that was cancelled (e.g. Esc pressed while entering) or never granted.
+  var fsApiOnlyLogged = false;
+  var fsApiOnlyMode = false;          // set when the browser says full screen but the size check never agrees: from then on trust the browser
   function fsCheck(){
     if (!FS.wanted || FS.finished) return;
     if (fsElement()) {
       if (fsLooksFull()) { fsSizeBadSince = null; if (!fsIn) fsBackIn("poll"); }
-      else if (fsEverEntered && fsIn) {                  // API says full screen, the window does not fill the screen: wait out the enter/exit animation, then count it
+      else if (fsEverEntered && fsIn && !fsApiOnlyMode) { // API says full screen, the window does not fill the screen: wait out the enter/exit animation, then count it
         if (fsSizeBadSince === null) fsSizeBadSince = Date.now();
         else if (Date.now() - fsSizeBadSince >= 1500) fsBeginOut("size", fsSizeBadSince);
+      } else if (!fsIn && fsReenterTried && !FS.pending) {
+        // After the one exit-and-enter retry the browser still reports full screen but the size check disagrees. Trust the browser
+        // (this is what a false alarm looks like on an unusual screen or zoom), stop showing the banner, and keep the sizes for diagnosis.
+        if (!fsApiOnlyLogged) { fsApiOnlyLogged = true; logFocusEvent("fullscreen_api_only", { sizes: fsSizes() }); }
+        fsApiOnlyMode = true;
+        fsBackIn("api_only");
       }
     } else {
       fsSizeBadSince = null;
@@ -712,8 +736,7 @@
       const writes = Promise.all([
         writeRealtimeDatabase(basePath + "/windowLeaveSummary", { total_leaves: _tc, total_away_ms: _tm, total_fullscreen_exits: _fx, total_fullscreen_out_ms: _fo, fullscreen_ever_entered: fsEverEntered, fullscreen_at_end: _fsAtEnd }),
         writeRealtimeDatabase(basePath + "/completedAt", new Date().toISOString()),
-        forced ? Promise.resolve() : finalizeBlockRandomization(studyId, CONDITION_NAME),
-        (forced || !blockPosition) ? Promise.resolve() : finalizeBlockRandomization(studyId, BLOCKPOS_NAME)
+        forced ? Promise.resolve() : finalizeBlockRandomization(studyId, CONDITION_NAME)
       ]);
       // give the writes a moment to land, but never block the redirect for long
       Promise.race([writes, new Promise(r => setTimeout(r, 3000))])
@@ -722,29 +745,20 @@
   });
 
   // Condition comes from blockRandomization (above): 1 = control / no AI
-  const participantNoAI = (assignedCondition === 1);
-  const participantInterleaved = (assignedCondition === 2);
-  const participantBlock = (assignedCondition === 3);
-  // Is the AI available on training problem number `index` (0-based, 21 problems = 7 triplets of 3)?
-  //   AI: always. Control: never.
-  //   Interleaved: triplets 1,3,5,7 on; 2,4,6 off.
-  //   Block: first 4 triplets on (start) or last 4 triplets on (end); the AI triplets are 1-4 or 4-7.
+  const participantNoAI = (assignedCondition === 0);   // AI_never: no AI anywhere
+  // Is the AI available on problem number `index` (0-based, 15 problems)? Taken from AI_SCHEDULES above.
   function aiAvailableOnTraining(index) {
-    const t = Math.floor(index / 3);
-    if (participantNoAI) return false;
-    if (participantInterleaved) return t % 2 === 0;
-    if (participantBlock) return blockPosition === "start" ? (t < BLOCK_AI_TRIPLETS) : (t >= N_TRIPLETS - BLOCK_AI_TRIPLETS);
-    return true;
+    return AI_SCHEDULE.charAt(index) === "1";
   }
   var currentAIAvailable = false;      // set in setupPuzzle, logged with each trial
   var currentNoticeShown = false;      // "AI not available" notice on screen, logged with each trial
   // Attach condition to all jsPsych data
-  jsPsych.data.addProperties({ experiment_version: EXPERIMENT_VERSION, no_ai_condition: participantNoAI, condition_name: CONDITION_LABEL, block_position: blockPosition });
+  jsPsych.data.addProperties({ experiment_version: EXPERIMENT_VERSION, no_ai_condition: participantNoAI, condition_name: CONDITION_LABEL, ai_schedule: AI_SCHEDULE });
 
   var timeline = [];
 
   /* ---------- CONSENT ---------- */
-    var consentPage = "<div style=\"width:1060px;\" align=\"left\">\n<h1>Consent</h1>\n<h2>Learning Fractions</h2>\n\n<h3>Researcher Information</h3>\n<p><b>Researcher:</b> ZhaoBin Li<br>\n<b>Department:</b> Cognitive Sciences<br>\n<b>Email:</b> <a href=\"mailto:zhaobin.li@uci.edu\">zhaobin.li@uci.edu</a></p>\n\n<h3>Study Overview</h3>\n<p>Please read the information below and ask questions about anything that you do not understand. A researcher listed above will be available to answer your questions.</p>\n<p>You are being asked to participate in a research study. Participation in this study is voluntary. Please use the Chrome browser to run the experiment.</p>\n<p>We would like you to complete a survey to learn more about how people learn and solve fractions problems. The survey will last about 20 minutes.</p>\n<p>In this study, you will solve fractions problems on a computer. Depending on your group, you may have an AI tool available on some problems; otherwise you will work on your own. You will also answer a few brief questions about your experience. The study runs in full screen mode, so please stay in full screen while you work. We will record your answers, any messages you type into a chat tool if you have one, and how long you take on each problem.</p>\n<p>There are no direct benefits from participation in the study. However, this study may help us to design better ways to support learning.</p>\n<p>This research is for residents of the United States over the age of 18; if you are not a resident of the United States and/or under the age of 18, please do not complete this survey.</p>\n<p>You will receive the amount stated in the Prolific study description. To get compensated, you have to be redirected back to Prolific.</p>\n\n<h3>Data Security &amp; Future Research Use</h3>\n<p>All research data collected will be stored securely and confidentially on password-protected online and local storage.</p>\n<p><b>Future Research Use:</b> Researchers will use your information to conduct this study. Once the study is done using your information, we may share them with other researchers so they can use them for other studies in the future. We will not share your name or any other private identifiable information that would let the researchers know who you are. We will not ask you for additional permission to share this de-identified information.</p>\n\n<h3>Questions &amp; Contact Information</h3>\n<p>If you have any comments, concerns, or questions regarding this study, please contact the researchers listed at the top of this form.</p>\n<p>If you have questions or concerns about your rights as a research participant, you can contact the UCI Institutional Review Board by:</p>\n<ul>\n<li><b>Phone:</b> (949) 824-8170</li>\n<li><b>Email:</b> <a href=\"mailto:IRB@research.uci.edu\">IRB@research.uci.edu</a></li>\n<li><b>Mail:</b> University of California, Irvine, Office of Research, Irvine, CA 92697-7600</li>\n</ul>\n\n<h3>What is an IRB?</h3>\n<p>An Institutional Review Board (IRB) is a committee made up of scientists and non-scientists. The IRB’s role is to protect the rights and welfare of human subjects involved in research. The IRB also assures that the research complies with applicable regulations, laws, and institutional policies.</p>\n\n<p>If you want to participate in this study, select &ldquo;I consent to participate&rdquo; below and click Continue to start the survey.</p>\n</div>";
+    var consentPage = "<div style=\"width:1060px;\" align=\"left\">\n<h1>Consent</h1>\n<h2>Learning Fractions</h2>\n\n<h3>Researcher Information</h3>\n<p><b>Researcher:</b> ZhaoBin Li<br>\n<b>Department:</b> Cognitive Sciences<br>\n<b>Email:</b> <a href=\"mailto:zhaobin.li@uci.edu\">zhaobin.li@uci.edu</a></p>\n\n<h3>Study Overview</h3>\n<p>Please read the information below and ask questions about anything that you do not understand. A researcher listed above will be available to answer your questions.</p>\n<p>You are being asked to participate in a research study. Participation in this study is voluntary. Please use the Chrome browser to run the experiment.</p>\n<p>We would like you to complete a survey to learn more about how people learn and solve fractions problems. The survey will last about 15 minutes.</p>\n<p>In this study, you will solve fractions problems on a computer. Depending on your group, you may have an AI tool available on some problems; otherwise you will work on your own. You will also answer a few brief questions about your experience. The study runs in full screen mode, so please stay in full screen while you work. We will record your answers, any messages you type into a chat tool if you have one, and how long you take on each problem.</p>\n<p>There are no direct benefits from participation in the study. However, this study may help us to design better ways to support learning.</p>\n<p>This research is for residents of the United States over the age of 18; if you are not a resident of the United States and/or under the age of 18, please do not complete this survey.</p>\n<p>You will receive the amount stated in the Prolific study description. To get compensated, you have to be redirected back to Prolific.</p>\n\n<h3>Data Security &amp; Future Research Use</h3>\n<p>All research data collected will be stored securely and confidentially on password-protected online and local storage.</p>\n<p><b>Future Research Use:</b> Researchers will use your information to conduct this study. Once the study is done using your information, we may share them with other researchers so they can use them for other studies in the future. We will not share your name or any other private identifiable information that would let the researchers know who you are. We will not ask you for additional permission to share this de-identified information.</p>\n\n<h3>Questions &amp; Contact Information</h3>\n<p>If you have any comments, concerns, or questions regarding this study, please contact the researchers listed at the top of this form.</p>\n<p>If you have questions or concerns about your rights as a research participant, you can contact the UCI Institutional Review Board by:</p>\n<ul>\n<li><b>Phone:</b> (949) 824-8170</li>\n<li><b>Email:</b> <a href=\"mailto:IRB@research.uci.edu\">IRB@research.uci.edu</a></li>\n<li><b>Mail:</b> University of California, Irvine, Office of Research, Irvine, CA 92697-7600</li>\n</ul>\n\n<h3>What is an IRB?</h3>\n<p>An Institutional Review Board (IRB) is a committee made up of scientists and non-scientists. The IRB’s role is to protect the rights and welfare of human subjects involved in research. The IRB also assures that the research complies with applicable regulations, laws, and institutional policies.</p>\n\n<p>If you want to participate in this study, select &ldquo;I consent to participate&rdquo; below and click Continue to start the survey.</p>\n</div>";
     var noConsentPage = '<div style="width:1000px;"><p>Thank you. You must consent in order to participate in this study.</p>' +
       '<p>This window will close automatically if your browser allows it. If it does not, you can close this window now. ' +
       'If you came from Prolific, please return your submission on Prolific (select "Stop without completing").</p></div>';
@@ -780,40 +794,6 @@
     timeline.push(consent_question)
 
   /* ---------- PUZZLE DATA ---------- */
-
-  /* ===== PRE-TEST PUZZLES (2 practice problems) ===== */
-  var pretestPuzzles = [
-    /* Pre-test 1: Simple fraction addition */
-    {
-      id: "pretest_1_add",
-      problem: "Calculate: \\(\\displaystyle\\frac{3}{5} + \\frac{1}{4}\\)",
-      units: "(enter as fraction)",
-      answer: 0.85,
-      alternateAnswers: ["17/20"],
-      solutionHint: "Common denominator is 20: \\(\\displaystyle\\frac{12}{20} + \\frac{5}{20} = \\frac{17}{20}\\)",
-      type: "pretest"
-    },
-    /* Pre-test 2: Simple fraction multiplication */
-    {
-      id: "pretest_2_mult",
-      problem: "Calculate: \\(\\displaystyle\\frac{2}{3} × \\frac{3}{5}\\)",
-      units: "(enter as fraction)",
-      answer: 0.4,
-      alternateAnswers: ["2/5", "6/15"],
-      solutionHint: "Multiply numerators and denominators: \\(\\displaystyle\\frac{2×3}{3×5} = \\frac{6}{15} = \\frac{2}{5}\\)",
-      type: "pretest"
-    },
-    /* Pre-test 3: Simple fraction division */
-    {
-      id: "pretest_3_div",
-      problem: "Calculate: \\(\\displaystyle\\frac{3}{4} ÷ \\frac{2}{3}\\)",
-      units: "(enter as fraction)",
-      answer: 1.125,
-      alternateAnswers: ["9/8", "1 1/8"],
-      solutionHint: "Multiply by the reciprocal: \\(\\displaystyle\\frac{3}{4} × \\frac{3}{2} = \\frac{9}{8} = 1\\frac{1}{8}\\)",
-      type: "pretest"
-    }
-  ];
 
   var puzzles = [
     /* ===== BLOCK 1: EASY PUZZLES (3 original + 4 new = 7 problems) ===== */
@@ -974,6 +954,91 @@
       answer: 0.1857,
       alternateAnswers: ["13/70", "39/210"],
       solutionHint: "First subtract: \\(\\displaystyle\\frac{25}{30} - \\frac{12}{30} = \\frac{13}{30}\\), then multiply: \\(\\displaystyle\\frac{13}{30} × \\frac{3}{7} = \\frac{39}{210} = \\frac{13}{70}\\)",
+      type: "initial",
+      block: 2
+    },
+
+    /* NEW medium problems for v5 (7 added, so with the 7 existing ones in this block plus final_1_complex_op there are 15 medium problems) */
+    /* block2_8_add_mult */
+    {
+      id: "block2_8_add_mult",
+      problem: "Calculate: \\(\\displaystyle\\left(\\frac{1}{3} + \\frac{2}{5}\\right) × \\frac{5}{6}\\)",
+      units: "(enter as fraction)",
+      answer: 0.6111,
+      alternateAnswers: ["11/18", "55/90"],
+      solutionHint: "First add: \\(\\displaystyle\\frac{1}{3} + \\frac{2}{5} = \\frac{5}{15} + \\frac{6}{15} = \\frac{11}{15}\\), then multiply: \\(\\displaystyle\\frac{11}{15} × \\frac{5}{6} = \\frac{55}{90} = \\frac{11}{18}\\)",
+      type: "initial",
+      block: 2
+    },
+
+    /* block2_9_sub_mult */
+    {
+      id: "block2_9_sub_mult",
+      problem: "Calculate: \\(\\displaystyle\\left(\\frac{3}{4} - \\frac{1}{6}\\right) × \\frac{2}{5}\\)",
+      units: "(enter as fraction)",
+      answer: 0.2333,
+      alternateAnswers: ["7/30", "14/60"],
+      solutionHint: "First subtract: \\(\\displaystyle\\frac{3}{4} - \\frac{1}{6} = \\frac{9}{12} - \\frac{2}{12} = \\frac{7}{12}\\), then multiply: \\(\\displaystyle\\frac{7}{12} × \\frac{2}{5} = \\frac{14}{60} = \\frac{7}{30}\\)",
+      type: "initial",
+      block: 2
+    },
+
+    /* block2_10_sub_mult */
+    {
+      id: "block2_10_sub_mult",
+      problem: "Calculate: \\(\\displaystyle\\left(\\frac{5}{6} - \\frac{1}{4}\\right) × \\frac{3}{5}\\)",
+      units: "(enter as fraction)",
+      answer: 0.35,
+      alternateAnswers: ["7/20", "21/60"],
+      solutionHint: "First subtract: \\(\\displaystyle\\frac{5}{6} - \\frac{1}{4} = \\frac{10}{12} - \\frac{3}{12} = \\frac{7}{12}\\), then multiply: \\(\\displaystyle\\frac{7}{12} × \\frac{3}{5} = \\frac{21}{60} = \\frac{7}{20}\\)",
+      type: "initial",
+      block: 2
+    },
+
+    /* block2_11_sub_mult */
+    {
+      id: "block2_11_sub_mult",
+      problem: "Calculate: \\(\\displaystyle\\left(\\frac{2}{3} - \\frac{1}{5}\\right) × \\frac{3}{8}\\)",
+      units: "(enter as fraction)",
+      answer: 0.175,
+      alternateAnswers: ["7/40", "21/120"],
+      solutionHint: "First subtract: \\(\\displaystyle\\frac{2}{3} - \\frac{1}{5} = \\frac{10}{15} - \\frac{3}{15} = \\frac{7}{15}\\), then multiply: \\(\\displaystyle\\frac{7}{15} × \\frac{3}{8} = \\frac{21}{120} = \\frac{7}{40}\\)",
+      type: "initial",
+      block: 2
+    },
+
+    /* block2_12_sub_div */
+    {
+      id: "block2_12_sub_div",
+      problem: "Calculate: \\(\\displaystyle\\left(\\frac{7}{8} - \\frac{1}{3}\\right) ÷ \\frac{3}{4}\\)",
+      units: "(enter as fraction)",
+      answer: 0.7222,
+      alternateAnswers: ["13/18", "52/72"],
+      solutionHint: "First subtract: \\(\\displaystyle\\frac{7}{8} - \\frac{1}{3} = \\frac{21}{24} - \\frac{8}{24} = \\frac{13}{24}\\), then divide: \\(\\displaystyle\\frac{13}{24} ÷ \\frac{3}{4} = \\frac{13}{24} × \\frac{4}{3} = \\frac{52}{72} = \\frac{13}{18}\\)",
+      type: "initial",
+      block: 2
+    },
+
+    /* block2_13_sub_div */
+    {
+      id: "block2_13_sub_div",
+      problem: "Calculate: \\(\\displaystyle\\left(\\frac{5}{6} - \\frac{3}{8}\\right) ÷ \\frac{2}{3}\\)",
+      units: "(enter as fraction)",
+      answer: 0.6875,
+      alternateAnswers: ["11/16", "33/48"],
+      solutionHint: "First subtract: \\(\\displaystyle\\frac{5}{6} - \\frac{3}{8} = \\frac{20}{24} - \\frac{9}{24} = \\frac{11}{24}\\), then divide: \\(\\displaystyle\\frac{11}{24} ÷ \\frac{2}{3} = \\frac{11}{24} × \\frac{3}{2} = \\frac{33}{48} = \\frac{11}{16}\\)",
+      type: "initial",
+      block: 2
+    },
+
+    /* block2_14_sub_div */
+    {
+      id: "block2_14_sub_div",
+      problem: "Calculate: \\(\\displaystyle\\left(\\frac{2}{3} - \\frac{1}{4}\\right) ÷ \\frac{5}{8}\\)",
+      units: "(enter as fraction)",
+      answer: 0.6667,
+      alternateAnswers: ["2/3", "40/60"],
+      solutionHint: "First subtract: \\(\\displaystyle\\frac{2}{3} - \\frac{1}{4} = \\frac{8}{12} - \\frac{3}{12} = \\frac{5}{12}\\), then divide: \\(\\displaystyle\\frac{5}{12} ÷ \\frac{5}{8} = \\frac{5}{12} × \\frac{8}{5} = \\frac{40}{60} = \\frac{2}{3}\\)",
       type: "initial",
       block: 2
     },
@@ -1596,6 +1661,7 @@
     writeRealtimeDatabase(basePath + "/trials/" + _key, {
       puzzle_id: p.id,
       puzzle_type: p.type,
+      phase: p.phase || null,
       block: p.block || null,
       difficulty: p.difficulty || ({1: "easy", 2: "medium", 3: "hard"}[p.block] || null),
       order: _order,
@@ -1620,8 +1686,6 @@
 
   /* ---------- GENERATE PUZZLE TRIALS ---------- */
   // Separate puzzles into groups by type and block
-  const initialPuzzlesPool = puzzles.filter(p => p.type === 'initial');
-  const finalPuzzlesPool = puzzles.filter(p => p.type === 'final');
 
   // Helper function to shuffle an array (Fisher-Yates)
   function shuffleArray(array) {
@@ -1633,46 +1697,34 @@
     return shuffled;
   }
 
-  // Shuffle the 7 easy, 7 medium and 7 hard problems separately, then build 7 triplets of (easy, medium, hard).
-  // Difficulty order inside every triplet is fixed; which problem lands in which triplet is random per participant.
-  const easyPool = shuffleArray(initialPuzzlesPool.filter(p => p.block === 1));
-  const mediumPool = shuffleArray(initialPuzzlesPool.filter(p => p.block === 2));
-  const hardPool = shuffleArray(initialPuzzlesPool.filter(p => p.block === 3));
-  const mainPuzzles = [];
-  for (let t = 0; t < N_TRIPLETS; t++) { mainPuzzles.push(easyPool[t], mediumPool[t], hardPool[t]); }
+  /* ---------- v5 PROBLEM SET: 15 medium problems, all in a random order per participant ---------- */
+  // There is no separate pre-test or post-test set: every participant gets the same 15 medium problems in a fresh random order.
+  // Positions 1-3 are "first3", positions 4-12 are "middle9", positions 13-15 are "last3" (AI is off on positions 13-15 for everyone).
+  const MEDIUM_IDS = [
+    "block2_1_complex_op", "block2_2_complex_div", "block2_3_complex_add_mult", "block2_4_sub_mult", "block2_5_add_mult",
+    "block2_6_sub_div", "block2_7_sub_mult", "block2_8_add_mult", "block2_9_sub_mult", "block2_10_sub_mult",
+    "block2_11_sub_mult", "block2_12_sub_div", "block2_13_sub_div", "block2_14_sub_div", "final_1_complex_op"
+  ];
+  const byId = id => puzzles.find(q => q.id === id);
+  const phaseOf = i => (i < 3 ? "first3" : (i < 12 ? "middle9" : "last3"));
+  const allProblems = shuffleArray(MEDIUM_IDS).map((id, i) => Object.assign({}, byId(id), { type: "medium", phase: phaseOf(i) }));
+  writeRealtimeDatabase(basePath + "/aiSchedule", AI_SCHEDULE);
+  writeRealtimeDatabase(basePath + "/problemOrder", allProblems.map(q => q.id));
+  const totalMainPuzzles = allProblems.length;   // 15
+  if (totalMainPuzzles !== AI_SCHEDULE.length) { console.error("Problem count and AI schedule length differ", totalMainPuzzles, AI_SCHEDULE.length); }
 
-  // Post-test: one easy, one medium, one hard problem, always in that fixed order (no randomization).
-  const DIFFICULTY_RANK = { easy: 0, medium: 1, hard: 2 };
-  const finalPuzzles = finalPuzzlesPool.slice().sort((a, b) => DIFFICULTY_RANK[a.difficulty] - DIFFICULTY_RANK[b.difficulty]);
-
-  const totalMainPuzzles = mainPuzzles.length + finalPuzzles.length;
-  const totalPretestPuzzles = pretestPuzzles.length;
-
-  /* ---------- FIRST INSTRUCTION SCREEN (with practice round message) ---------- */
+  /* ---------- FIRST INSTRUCTION SCREEN ---------- */
   timeline.push({
     type: jsPsychInstructions,
     pages:[
       `<div style="width:1000px; text-align:left;"><h2>Learning Study</h2>
         <p>Welcome! Thank you for participating in this study about how different learning interventions can improve learning outcomes.</p>
-        <p>In this study, you will be solving fractions problems. These include both direct calculations and word problems involving fractions.</p>
+        <p>In this study, you will be solving fractions problems.</p>
         <p>Enter answers as fractions (e.g., 3/4) or mixed numbers (e.g., 2 1/2).</p>
-        <p><b>Let's do a practice round so that you can get familiar with the interface.</b></p>
         <p>Please press next to continue.</p>
       </div>`
     ],
     show_clickable_nav:true
-  });
-
-  /* ---------- PRE-TEST PUZZLES (practice round, no chat/hints) ---------- */
-  pretestPuzzles.forEach((p, index)=>{
-    timeline.push({
-      type: jsPsychSurveyHtmlForm,
-      html: ()=>buildPuzzleHTML(p, index, totalPretestPuzzles),
-      button_label:'Continue',
-      data:{ stimulus_type:'fractions_puzzle', puzzle_id:p.id, puzzle_type:p.type, puzzle_index: index + 1, is_pretest: true },
-      on_load: ()=>setupPuzzle(p, false), // No chat for pretest
-      on_finish: d=>finalizePuzzleData(d,p)
-    });
   });
 
   /* ---------- INSTRUCTION SCREEN ---------- */
@@ -1682,7 +1734,7 @@
       type: jsPsychInstructions,
       pages:[
         `<div style="width:1000px; text-align:left;">
-          <p>In this study, we want you to work through the fraction problems on your own, without an AI assistant. We highly encourage you to use paper and pen, and take your time to work through the solutions.</p>
+          <p>In this study, we want you to work through the fraction problems on your own, without an AI assistant.</p>
           <p>Please don't use AI tools, Calculator, or Google to solve the problems.</p>
           <p style="color:#b71c1c;"><b>Please do not refresh or close this page at any point during the study.</b> Refreshing ends your participation and you will not be able to continue.</p>
           <p><b>Important:</b> Your payment does NOT depend on how many problems you answer correctly.</p>
@@ -1697,7 +1749,7 @@
       pages:[
         `<div style="width:1000px; text-align:left;">
           <p>On some problems you will have access to an AI assistant (ChatGPT) to help you solve them. When it is available, the chat will appear on the right side of the screen, and you can use it however you like -- feel free to ask it for hints, answers, or solutions.</p>
-          <p>On the other problems, ChatGPT will not be available, and the right side of the screen will say so. We highly encourage you to use paper and pen, and take your time to work through the solutions. When ChatGPT isn't available, please don't use other AI tools, Calculator, or Google.</p>
+          <p>On the other problems, ChatGPT will not be available, and the right side of the screen will say so. When ChatGPT isn't available, please don't use other AI tools, Calculator, or Google.</p>
           <p style="color:#b71c1c;"><b>Please do not refresh or close this page at any point during the study.</b> Refreshing ends your participation and you will not be able to continue.</p>
           <p><b>Important:</b> Your payment does NOT depend on how many problems you answer correctly.</p>
           <p>Please press next to continue.</p>
@@ -1707,33 +1759,18 @@
     });
   }
 
-  // Add main puzzles (AI chat or the "not available" notice, per condition schedule)
-  mainPuzzles.forEach((p, index)=>{
-    const puzzleIndex = index; // 0-based index for progress bar
+  // All 15 problems in one loop: AI chat or the "not available" notice, per the condition schedule (AI_SCHEDULE).
+  allProblems.forEach((p, index)=>{
     timeline.push({
       type: jsPsychSurveyHtmlForm,
-      html: ()=>buildPuzzleHTML(p, puzzleIndex, totalMainPuzzles),
+      html: ()=>buildPuzzleHTML(p, index, totalMainPuzzles),
       button_label:'Continue',
-      data:{ stimulus_type:'fractions_puzzle', puzzle_id:p.id, puzzle_type:p.type, puzzle_block: p.block, puzzle_index: index + 1 },
-      on_load: ()=>setupPuzzle(p, true, aiAvailableOnTraining(puzzleIndex)), // training: chat where the schedule says AI is on, otherwise the notice
+      data:{ stimulus_type:'fractions_puzzle', puzzle_id:p.id, puzzle_type:p.type, puzzle_phase:p.phase, puzzle_index: index + 1 },
+      on_load: ()=>setupPuzzle(p, true, aiAvailableOnTraining(index)),
       on_finish: d=>finalizePuzzleData(d,p)
     });
   });
 
-
-  /* ---------- FINAL PUZZLES WITHOUT AI ASSISTANT ---------- */
-  // Add final puzzles (no AI assistant for anyone)
-  finalPuzzles.forEach((fp, index) => {
-    const puzzleIndex = mainPuzzles.length + index; // Continue from where initial puzzles ended
-    timeline.push({
-      type: jsPsychSurveyHtmlForm,
-      html: ()=>buildPuzzleHTML(fp, puzzleIndex, totalMainPuzzles),
-      button_label:'Continue',
-      data:{ stimulus_type:'fractions_puzzle', puzzle_id:fp.id, puzzle_type:fp.type, no_ai_assistant: true, final_puzzle_index: index + 1 },
-      on_load: ()=>setupPuzzle(fp, true, false), // final test: no AI for anyone, the sidebar says so
-      on_finish: d=>finalizePuzzleData(d,fp)
-    });
-  });
 
   /* ---------- POST-SURVEY (attention check only) ---------- */
   // The side panel (AI chat or the "not available" notice) must not stay on screen during the surveys.
